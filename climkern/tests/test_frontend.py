@@ -2,6 +2,7 @@ import xarray as xr
 
 from climkern.frontend import (
     calc_alb_feedback,
+    calc_cloud_LW,
     calc_q_feedbacks,
     calc_T_feedbacks,
     spat_avg,
@@ -36,3 +37,12 @@ def test_calc_q_feedbacks(
     )
     q_val = (spat_avg(lw + sw) / dTS_glob_avg).mean()
     xr.testing.assert_allclose(q_val, xr.DataArray(1.44), atol=0.01)
+
+
+def test_calc_cloud_LW_negative_rf_not_flipped() -> None:
+    # a negative LW forcing (e.g. an anomaly) should be used as given
+    zero = xr.DataArray([0.0, 0.0, 0.0], dims="time")
+    rf_lwcs = xr.DataArray([-1.0, -1.0, -1.0], dims="time")
+    rf_lwas = rf_lwcs / 1.16
+    cld = calc_cloud_LW(zero, zero, zero, zero, zero, rf_lwas, rf_lwcs)
+    xr.testing.assert_allclose(cld, rf_lwcs - rf_lwas)
