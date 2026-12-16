@@ -651,12 +651,16 @@ def calc_cloud_LW(
     rf_lwas : xarray DataArray
         DataArray containing the LW all-sky radiative forcing
         in units of Wm^-2 with coords of lat, lon, and time. Defaults to DataArray of
-        0 if not provided by user.
+        0 if not provided by user. positive = downwards. Its sign is not
+        checked, so a forcing oriented positive = upwards must be made negative
+        before it is passed in.
 
     rf_lwcs : xarray DataArray
         DataArray containing the LW clear-sky radiative forcing
         in units of Wm^-2 with coords of lat, lon, and time. Defaults to DataArray of
-        0 if not provided by user.
+        0 if not provided by user. positive = downwards. Its sign is not
+        checked, so a forcing oriented positive = upwards must be made negative
+        before it is passed in.
 
     Returns
     -------
@@ -680,9 +684,7 @@ def calc_cloud_LW(
     dt = t_cs - t_as
 
     # RF cloud masking term
-    # first double check that the LW RF is positive
-    rf_coeff = -1 if rf_lwcs.mean() < 0 else 1
-    dRF_lw = rf_coeff * (rf_lwcs - rf_lwas)
+    dRF_lw = rf_lwcs - rf_lwas
 
     # calculate longwave cloud feedback
     lw_cld_feedback = dCRE_lw + dt + dq_lw + dRF_lw
@@ -778,7 +780,7 @@ def calc_cloud_LW_res(
     rf_lw: DataArray | None = None,
 ) -> DataArray:
     """
-    Calculate the radiative perturbation from the shortwave cloud feedback
+    Calculate the radiative perturbation from the longwave cloud feedback
     using the residual method outlined in Soden & Held (2006).
 
     Parameters
@@ -809,7 +811,9 @@ def calc_cloud_LW_res(
     rf_lw : xarray DataArray
         The longwave all-sky radiative forcing in units of Wm^-2
         with coords of lat, lon, and time. Defaults to DataArray of 0
-        if not provided by the user.
+        if not provided by the user. positive = downwards. Unlike the
+        fluxes, its sign is not checked, so a forcing oriented
+        positive = upwards must be made negative before it is passed in.
 
     Returns
     -------
@@ -825,9 +829,19 @@ def calc_cloud_LW_res(
     # Set rf to 0 if not provided
     if rf_lw is None:
         rf_lw = xr.zeros_like(dR_lw)
+    elif lw_coeff == -1:
+        # the mean TOA is negative; user is probably using positive = up
+        # rf_lw is used as given, so flag a possible sign mismatch
+        warnings.warn(
+            "ctrl_FLNT appears to be oriented positive = upwards, so the LW "
+            "fluxes were flipped to positive = downwards. rf_lw is used as given "
+            "and must be oriented positive = downwards; make it negative if it is "
+            "positive = upwards.",
+            UserWarning,
+            stacklevel=2,
+        )
 
-    rf_coeff = -1 if rf_lw.mean() < 0 else 1
-    lw_cld_feedback = dR_lw - (rf_coeff * rf_lw) - t_lw - q_lw
+    lw_cld_feedback = dR_lw - rf_lw - t_lw - q_lw
     return lw_cld_feedback
 
 
