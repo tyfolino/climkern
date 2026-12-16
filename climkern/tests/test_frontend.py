@@ -1,8 +1,12 @@
+import warnings
+
+import pytest
 import xarray as xr
 
 from climkern.frontend import (
     calc_alb_feedback,
     calc_cloud_LW,
+    calc_cloud_LW_res,
     calc_q_feedbacks,
     calc_T_feedbacks,
     spat_avg,
@@ -46,3 +50,24 @@ def test_calc_cloud_LW_negative_rf_not_flipped() -> None:
     rf_lwas = rf_lwcs / 1.16
     cld = calc_cloud_LW(zero, zero, zero, zero, zero, rf_lwas, rf_lwcs)
     xr.testing.assert_allclose(cld, rf_lwcs - rf_lwas)
+
+
+def test_calc_cloud_LW_res_negative_rf_not_flipped() -> None:
+    # a negative LW forcing (e.g. an anomaly) should be used as given, and
+    # positive-downward fluxes should not trigger the sign-mismatch warning
+    zero = xr.DataArray([0.0, 0.0, 0.0], dims="time")
+    flnt = xr.DataArray([-240.0, -240.0, -240.0], dims="time")
+    rf_lw = xr.DataArray([-1.0, -1.0, -1.0], dims="time")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        cld = calc_cloud_LW_res(flnt, flnt, zero, zero, rf_lw)
+    xr.testing.assert_allclose(cld, -rf_lw)
+
+
+def test_calc_cloud_LW_res_warns_when_fluxes_flipped() -> None:
+    # positive-upward fluxes get flipped, but rf_lw does not, so warn
+    zero = xr.DataArray([0.0, 0.0, 0.0], dims="time")
+    flnt = xr.DataArray([240.0, 240.0, 240.0], dims="time")
+    rf_lw = xr.DataArray([-3.7, -3.7, -3.7], dims="time")
+    with pytest.warns(UserWarning, match="rf_lw"):
+        calc_cloud_LW_res(flnt, flnt, zero, zero, rf_lw)
