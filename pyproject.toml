@@ -40,6 +40,7 @@ dependencies = [
     "h5netcdf",
     "h5py",
     "pooch",
+    "scipy",
     "tqdm",
     "plac",
     "netCDF4",

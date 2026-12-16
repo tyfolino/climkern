@@ -9,17 +9,16 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Bump the suffix to force a re-download if the Zenodo archive changes.
 env:
-  DATA_CACHE_KEY: climkern-data-zenodo-10223376-v3
-  # Pin climkern's data cache to a known workspace path so download() and the
+  # Pin climkern's data cache to a known workspace path so the prefetch and the
   # tests agree on where the kernels live (default is a per-OS cache dir).
   CLIMKERN_DATA_DIR: ${{ github.workspace }}/climkern-data-cache
 
 jobs:
-  # Download the ~5 GB kernel + tutorial datasets from Zenodo exactly once and
-  # store them in the Actions cache. The test matrix restores from this cache
-  # instead of each job hammering Zenodo.
+  # Fetch only the files the tests use (~0.9 GB: ctrl/pert tutorial data and the
+  # GFDL TOA kernel) from Jetstream2 via ClimKern's on-demand cache, once, and
+  # store them in the Actions cache for the test matrix. The cache key follows
+  # registry.txt, so it refreshes on its own whenever the data hashes change.
   prepare-data:
     name: Fetch kernel & tutorial data
     runs-on: ubuntu-latest
@@ -37,7 +36,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.CLIMKERN_DATA_DIR }}
-          key: ${{ env.DATA_CACHE_KEY }}
+          key: climkern-data-${{ hashFiles('climkern/registry.txt') }}
 
       - name: Set up conda environment
         if: steps.cache.outputs.cache-hit != 'true'
@@ -46,12 +45,13 @@ jobs:
           environment-file: ci/environment.yml
           cache-environment: true
 
-      - name: Download data
+      - name: Fetch test data
         if: steps.cache.outputs.cache-hit != 'true'
-        # not shipped in the package; fetched from Zenodo into CLIMKERN_DATA_DIR
+        # not shipped in the package; pooch downloads each file into
+        # CLIMKERN_DATA_DIR and checks it against registry.txt
         run: |
           python -m pip install --no-deps -e .
-          python -m climkern download
+          python -c "import climkern as ck; from climkern.util import get_kern; ck.tutorial_data('ctrl'); ck.tutorial_data('pert'); get_kern('GFDL')"
 
   test:
     name: pytest (py${{ matrix.python-version }})
@@ -77,7 +77,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.CLIMKERN_DATA_DIR }}
-          key: ${{ env.DATA_CACHE_KEY }}
+          key: climkern-data-${{ hashFiles('climkern/registry.txt') }}
 
       - name: Set up conda environment
         uses: mamba-org/setup-micromamba@v3
@@ -91,9 +91,7 @@ jobs:
       - name: Install climkern
         run: python -m pip install --no-deps -e .
 
-      - name: Download data (fallback if cache missed)
-        if: steps.data.outputs.cache-hit != 'true'
-        run: python -m climkern download
-
+      # No download step needed: if the cache missed, ClimKern's default "cache"
+      # data source fetches whatever the tests open, file by file.
       - name: Run tests
         run: pytest -v climkern/tests
