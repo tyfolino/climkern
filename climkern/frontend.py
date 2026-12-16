@@ -1,16 +1,33 @@
 # import required packages
+from __future__ import annotations
+
 import warnings
 
 import numpy as np
 import xarray as xr
 import xesmf as xe
-from importlib_resources import files
 from xarray import DataArray
 
-from .util import *
+from .util import (
+    _open_dataset,
+    calc_q_norm,
+    check_coords,
+    check_plev,
+    check_plev_units,
+    check_pres_units,
+    check_sky,
+    check_var_units,
+    custom_formatwarning,
+    get_albedo,
+    get_dp,
+    get_kern,
+    make_clim,
+    make_tropo,
+    tile_data,
+)
 
 # change warning format
-warnings.formatwarning = custom_formatwarning
+warnings.formatwarning = custom_formatwarning  # type: ignore[assignment]
 
 # Apply warning filter to prevent xarray renaming warming
 # Ideally, this will be removed in the future
@@ -26,11 +43,12 @@ def calc_alb_feedback(
     pert_rsds: DataArray,
     kern: str = "GFDL",
     sky: str = "all-sky",
+    loc: str = "TOA",
 ) -> DataArray:
     """
-    Calculate the radiative perturbation (W/m^2) from changes in surface
-    albedo using user-specified radiative kernel. Horizontal resolution
-    is kept at input data's resolution.
+    Calculate the radiative perturbation (W/m^2) at the TOA or the surface
+    from changes in surface albedo using user-specified radiative kernel.
+    Horizontal resolution is kept at input data's resolution.
 
     Parameters
     ----------
@@ -61,10 +79,14 @@ def calc_alb_feedback(
         String, either "all-sky" or "clear-sky", specifying whether to
         calculate the all-sky or clear-sky feedbacks. Defaults to "all-sky".
 
+    loc : string, optional
+        String, either "TOA" or "SFC", specifying whether to calculate the feedbacks
+        for the TOA or Surface
+
     Returns
     -------
     alb_feedback : xarray DataArray
-        3D DataArray containing radiative perturbations at TOA caused by
+        3D DataArray containing radiative perturbations at TOA or the surface caused by
         changes in surface albedo with coordinates of time, latitude, and
         longitude.
     """
@@ -72,10 +94,9 @@ def calc_alb_feedback(
     alb_key = "sw_a" if check_sky(sky) == "all-sky" else "swclr_a"
 
     # check input coordinates
-    ctrl_rsus = check_coords(ctrl_rsus)
-    ctrl_rsds = check_coords(ctrl_rsds)
-    pert_rsus = check_coords(pert_rsus)
-    pert_rsds = check_coords(pert_rsds)
+    ctrl_rsus, ctrl_rsds, pert_rsus, pert_rsds = (
+        check_coords(d) for d in [ctrl_rsus, ctrl_rsds, pert_rsus, pert_rsds]
+    )
 
     # calculate albedo and create control climatology
     ctrl_alb_clim = make_clim(get_albedo(ctrl_rsus, ctrl_rsds))
@@ -86,7 +107,7 @@ def calc_alb_feedback(
     diff_alb = pert_alb - ctrl_alb_clim_tiled
 
     # read in and regrid surface albedo kernel
-    kernel = get_kern(kern)
+    kernel = get_kern(kern, loc)
     regridder = xe.Regridder(
         kernel[alb_key],
         diff_alb,
@@ -104,17 +125,17 @@ def calc_alb_feedback(
 
 
 def calc_T_feedbacks(
-    ctrl_ta,
-    ctrl_ts,
-    ctrl_ps,
-    pert_ta,
-    pert_ts,
-    pert_ps,
-    pert_trop=None,
-    kern="GFDL",
-    sky="all-sky",
-    fixRH=False,
-):
+    ctrl_ta: DataArray,
+    ctrl_ts: DataArray,
+    ctrl_ps: DataArray,
+    pert_ta: DataArray,
+    pert_ts: DataArray,
+    pert_ps: DataArray,
+    pert_trop: DataArray | None = None,
+    kern: str = "GFDL",
+    sky: str = "all-sky",
+    fixRH: bool = False,
+) -> tuple[DataArray, DataArray]:
     """
     Calculate the raditive pertubations (W/m^2) at the TOA from changes in
     surface skin and air temperature using user-specified kernel. Horizontal
@@ -193,12 +214,10 @@ def calc_T_feedbacks(
         qsw_key = "sw_q" if sky == "all-sky" else "swclr_q"
 
     # check input coordinates
-    ctrl_ta = check_coords(ctrl_ta, ndim=4)
-    pert_ta = check_coords(pert_ta, ndim=4)
-    ctrl_ts = check_coords(ctrl_ts)
-    ctrl_ps = check_coords(ctrl_ps)
-    pert_ts = check_coords(pert_ts)
-    pert_ps = check_coords(pert_ps)
+    ctrl_ta, pert_ta = (check_coords(d, ndim=4) for d in (ctrl_ta, pert_ta))
+    ctrl_ts, ctrl_ps, pert_ts, pert_ps = (
+        check_coords(d) for d in (ctrl_ts, ctrl_ps, pert_ts, pert_ps)
+    )
 
     # check input units
     ctrl_ta = check_var_units(check_plev_units(ctrl_ta), "T")
@@ -209,7 +228,7 @@ def calc_T_feedbacks(
     pert_ps = check_pres_units(pert_ps, "pert PS")
 
     # check tropopause units if provided by user, else create dummy tropopause
-    if type(pert_trop) == type(None):
+    if pert_trop is None:
         pert_trop = make_tropo(pert_ps)
     else:
         pert_trop = check_coords(pert_trop)
@@ -271,18 +290,19 @@ def calc_T_feedbacks(
 
 
 def calc_q_feedbacks(
-    ctrl_q,
-    ctrl_ta,
-    ctrl_ps,
-    pert_q,
-    pert_ps,
-    pert_trop=None,
-    kern="GFDL",
-    sky="all-sky",
-    method=1,
-):
+    ctrl_q: DataArray,
+    ctrl_ta: DataArray,
+    ctrl_ps: DataArray,
+    pert_q: DataArray,
+    pert_ps: DataArray,
+    pert_trop: DataArray | None = None,
+    kern: str = "GFDL",
+    sky: str = "all-sky",
+    loc: str = "TOA",
+    method: int | str = 1,
+) -> tuple[DataArray, DataArray]:
     """
-    Calculate the raditive pertubations (W/m^2), LW & SW, at the TOA from
+    Calculate the raditive pertubations (W/m^2), LW & SW, at the TOA or surface from
     changes in specific humidity using user-specified kernel. Horizontal
     resolution is kept at input data's resolution.
 
@@ -327,6 +347,10 @@ def calc_q_feedbacks(
         String, either "all-sky" or "clear-sky", specifying whether to
         calculate the all-sky or clear-sky feedbacks. Defaults to "all-sky".
 
+    loc : string, optional
+        String, either "TOA" or "SFC", specifying whether to calculate the feedbacks
+        for the TOA or Surface
+
     method : int, optional
         Specifies the method to use to calculate the specific humidity
         feedback. Options 1, 2, and 3 use the change in the natural logarithm of
@@ -343,12 +367,12 @@ def calc_q_feedbacks(
     Returns
     -------
     lw_q_feedback : xarray DataArray
-        3D DataArray containing LW radiative perturbations at TOA caused by
+        3D DataArray containing LW radiative perturbations at TOA or surface caused by
         changes in specific humidity with coordinates of time, latitude,
         and longitude.
 
     sw_q_feedback : xarray DataArray
-        3D DataArray containing SW radiative perturbations at TOA caused by
+        3D DataArray containing SW radiative perturbations at TOA or surface caused by
         changes in specific humidity with coordinates of time, latitude,
         and longitude.
     """
@@ -359,6 +383,7 @@ def calc_q_feedbacks(
             + ' from future versions of ClimKern. Please use "1", '
             + '"2", "3", or "4" instead.',
             FutureWarning,
+            stacklevel=2,
         )
         mapping = {"pendergrass": 3, "kramer": 2, "zelinka": 1, "linear": 4}
         method = mapping[method]
@@ -367,11 +392,10 @@ def calc_q_feedbacks(
     qsw_key = "sw_q" if sky == "all-sky" else "swclr_q"
 
     # check input coordinates
-    ctrl_q = check_coords(ctrl_q, ndim=4)
-    ctrl_ta = check_coords(ctrl_ta, ndim=4)
-    pert_q = check_coords(pert_q, ndim=4)
-    ctrl_ps = check_coords(ctrl_ps)
-    pert_ps = check_coords(pert_ps)
+    ctrl_q, ctrl_ta, pert_q = (
+        check_coords(d, ndim=4) for d in (ctrl_q, ctrl_ta, pert_q)
+    )
+    ctrl_ps, pert_ps = (check_coords(d) for d in (ctrl_ps, pert_ps))
 
     # check input units
     ctrl_ta = check_var_units(check_plev_units(ctrl_ta), "T")
@@ -381,7 +405,7 @@ def calc_q_feedbacks(
     pert_ps = check_pres_units(pert_ps, "pert PS")
 
     # check tropopause units if provided by user, else create dummy tropopause
-    if type(pert_trop) == type(None):
+    if pert_trop is None:
         pert_trop = make_tropo(pert_ps)
     else:
         pert_trop = check_coords(pert_trop)
@@ -401,7 +425,7 @@ def calc_q_feedbacks(
     elif ctrl_q.units in ["g/kg"]:
         conv_factor = 1
     else:
-        warnings.warn("Cannot determine units of q. Assuming kg/kg.")
+        warnings.warn("Cannot determine units of q. Assuming kg/kg.", stacklevel=2)
         conv_factor = 1000
 
     # tile control climatology to match length of pert simulation time dim
@@ -420,7 +444,7 @@ def calc_q_feedbacks(
         raise ValueError("Please select a valid choice for the method argument.")
 
     # read in and regrid water vapor kernel
-    kernel = check_plev(get_kern(kern))
+    kernel = check_plev(get_kern(kern, loc))
     regridder = xe.Regridder(
         kernel[qlw_key],
         diff_q,
@@ -472,7 +496,12 @@ def calc_q_feedbacks(
     return (qlw_feedback, qsw_feedback)
 
 
-def calc_dCRE_SW(ctrl_FSNT, pert_FSNT, ctrl_FSNTC, pert_FSNTC):
+def calc_dCRE_SW(
+    ctrl_FSNT: DataArray,
+    pert_FSNT: DataArray,
+    ctrl_FSNTC: DataArray,
+    pert_FSNTC: DataArray,
+) -> DataArray:
     """
     Calculate the change in the SW cloud radiative effect at the TOA.
 
@@ -514,12 +543,20 @@ def calc_dCRE_SW(ctrl_FSNT, pert_FSNT, ctrl_FSNTC, pert_FSNTC):
     sw_coeff = -1 if ctrl_FSNT.mean() < 0 else 1
 
     ctrl_CRE_SW = sw_coeff * (ctrl_FSNT - ctrl_FSNTC)
+    ctrl_CRE_SW_clim = make_clim(ctrl_CRE_SW)
     pert_CRE_SW = sw_coeff * (pert_FSNT - pert_FSNTC)
 
-    return pert_CRE_SW - ctrl_CRE_SW
+    ctrl_CRE_SW_tiled = tile_data(ctrl_CRE_SW_clim, pert_CRE_SW)
+
+    return pert_CRE_SW - ctrl_CRE_SW_tiled
 
 
-def calc_dCRE_LW(ctrl_FLNT, pert_FLNT, ctrl_FLNTC, pert_FLNTC):
+def calc_dCRE_LW(
+    ctrl_FLNT: DataArray,
+    pert_FLNT: DataArray,
+    ctrl_FLNTC: DataArray,
+    pert_FLNTC: DataArray,
+) -> DataArray:
     """
     Calculate the change in the LW cloud radiative effect at the TOA.
 
@@ -561,12 +598,23 @@ def calc_dCRE_LW(ctrl_FLNT, pert_FLNT, ctrl_FLNTC, pert_FLNTC):
     lw_coeff = -1 if ctrl_FLNT.mean() > 0 else 1
 
     ctrl_CRE_LW = lw_coeff * (ctrl_FLNT - ctrl_FLNTC)
+    ctrl_CRE_LW_clim = make_clim(ctrl_CRE_LW)
     pert_CRE_LW = lw_coeff * (pert_FLNT - pert_FLNTC)
 
-    return pert_CRE_LW - ctrl_CRE_LW
+    ctrl_CRE_LW_tiled = tile_data(ctrl_CRE_LW_clim, pert_CRE_LW)
+
+    return pert_CRE_LW - ctrl_CRE_LW_tiled
 
 
-def calc_cloud_LW(t_as, t_cs, q_lwas, q_lwcs, dCRE_lw, rf_lwas=None, rf_lwcs=None):
+def calc_cloud_LW(
+    t_as: DataArray,
+    t_cs: DataArray,
+    q_lwas: DataArray,
+    q_lwcs: DataArray,
+    dCRE_lw: DataArray,
+    rf_lwas: DataArray | None = None,
+    rf_lwcs: DataArray | None = None,
+) -> DataArray:
     """
     Calculate the radiative perturbation from the longwave cloud feedback
     using the adjustment method outlined in Soden et al. (2008).
@@ -603,12 +651,16 @@ def calc_cloud_LW(t_as, t_cs, q_lwas, q_lwcs, dCRE_lw, rf_lwas=None, rf_lwcs=Non
     rf_lwas : xarray DataArray
         DataArray containing the LW all-sky radiative forcing
         in units of Wm^-2 with coords of lat, lon, and time. Defaults to DataArray of
-        0 if not provided by user.
+        0 if not provided by user. positive = downwards. Its sign is not
+        checked, so a forcing oriented positive = upwards must be made negative
+        before it is passed in.
 
     rf_lwcs : xarray DataArray
         DataArray containing the LW clear-sky radiative forcing
         in units of Wm^-2 with coords of lat, lon, and time. Defaults to DataArray of
-        0 if not provided by user.
+        0 if not provided by user. positive = downwards. Its sign is not
+        checked, so a forcing oriented positive = upwards must be made negative
+        before it is passed in.
 
     Returns
     -------
@@ -623,7 +675,8 @@ def calc_cloud_LW(t_as, t_cs, q_lwas, q_lwcs, dCRE_lw, rf_lwas=None, rf_lwcs=Non
     # Check to make sure that either both or neither of rfs were provided
     if (rf_lwas is None) != (rf_lwcs is None):
         raise ValueError("Either both or neither of rf_lw terms must be specified.")
-    elif rf_lwas is None and rf_lwcs is None:
+    # The check above rules out exactly-one-None, so if either is None both are.
+    if rf_lwas is None or rf_lwcs is None:
         rf_lwas = xr.zeros_like(dq_lw)
         rf_lwcs = xr.zeros_like(dq_lw)
 
@@ -631,9 +684,7 @@ def calc_cloud_LW(t_as, t_cs, q_lwas, q_lwcs, dCRE_lw, rf_lwas=None, rf_lwcs=Non
     dt = t_cs - t_as
 
     # RF cloud masking term
-    # first double check that the LW RF is positive
-    rf_coeff = -1 if rf_lwcs.mean() < 0 else 1
-    dRF_lw = rf_coeff * (rf_lwcs - rf_lwas)
+    dRF_lw = rf_lwcs - rf_lwas
 
     # calculate longwave cloud feedback
     lw_cld_feedback = dCRE_lw + dt + dq_lw + dRF_lw
@@ -641,7 +692,15 @@ def calc_cloud_LW(t_as, t_cs, q_lwas, q_lwcs, dCRE_lw, rf_lwas=None, rf_lwcs=Non
     return lw_cld_feedback
 
 
-def calc_cloud_SW(alb_as, alb_cs, q_swas, q_swcs, dCRE_sw, rf_swas=None, rf_swcs=None):
+def calc_cloud_SW(
+    alb_as: DataArray,
+    alb_cs: DataArray,
+    q_swas: DataArray,
+    q_swcs: DataArray,
+    dCRE_sw: DataArray,
+    rf_swas: DataArray | None = None,
+    rf_swcs: DataArray | None = None,
+) -> DataArray:
     """
     Calculate the radiative perturbation from the shortwave cloud feedback
     using the adjustment method outlined in Soden et al. (2008).
@@ -696,7 +755,8 @@ def calc_cloud_SW(alb_as, alb_cs, q_swas, q_swcs, dCRE_sw, rf_swas=None, rf_swcs
     # Check to make sure that either both or neither of rfs were provided
     if (rf_swas is None) != (rf_swcs is None):
         raise ValueError("Either both or neither of rf_sw terms must be specified.")
-    elif rf_swas is None and rf_swcs is None:
+    # The check above rules out exactly-one-None, so if either is None both are.
+    if rf_swas is None or rf_swcs is None:
         rf_swas = xr.zeros_like(dq_sw)
         rf_swcs = xr.zeros_like(dq_sw)
 
@@ -712,9 +772,15 @@ def calc_cloud_SW(alb_as, alb_cs, q_swas, q_swcs, dCRE_sw, rf_swas=None, rf_swcs
     return sw_cld_feedback
 
 
-def calc_cloud_LW_res(ctrl_FLNT, pert_FLNT, t_lw, q_lw, rf_lw=None):
+def calc_cloud_LW_res(
+    ctrl_FLNT: DataArray,
+    pert_FLNT: DataArray,
+    t_lw: DataArray,
+    q_lw: DataArray,
+    rf_lw: DataArray | None = None,
+) -> DataArray:
     """
-    Calculate the radiative perturbation from the shortwave cloud feedback
+    Calculate the radiative perturbation from the longwave cloud feedback
     using the residual method outlined in Soden & Held (2006).
 
     Parameters
@@ -745,7 +811,9 @@ def calc_cloud_LW_res(ctrl_FLNT, pert_FLNT, t_lw, q_lw, rf_lw=None):
     rf_lw : xarray DataArray
         The longwave all-sky radiative forcing in units of Wm^-2
         with coords of lat, lon, and time. Defaults to DataArray of 0
-        if not provided by the user.
+        if not provided by the user. positive = downwards. Unlike the
+        fluxes, its sign is not checked, so a forcing oriented
+        positive = upwards must be made negative before it is passed in.
 
     Returns
     -------
@@ -761,13 +829,29 @@ def calc_cloud_LW_res(ctrl_FLNT, pert_FLNT, t_lw, q_lw, rf_lw=None):
     # Set rf to 0 if not provided
     if rf_lw is None:
         rf_lw = xr.zeros_like(dR_lw)
+    elif lw_coeff == -1:
+        # the mean TOA is negative; user is probably using positive = up
+        # rf_lw is used as given, so flag a possible sign mismatch
+        warnings.warn(
+            "ctrl_FLNT appears to be oriented positive = upwards, so the LW "
+            "fluxes were flipped to positive = downwards. rf_lw is used as given "
+            "and must be oriented positive = downwards; make it negative if it is "
+            "positive = upwards.",
+            UserWarning,
+            stacklevel=2,
+        )
 
-    rf_coeff = -1 if rf_lw.mean() < 0 else 1
-    lw_cld_feedback = dR_lw - (rf_coeff * rf_lw) - t_lw - q_lw
+    lw_cld_feedback = dR_lw - rf_lw - t_lw - q_lw
     return lw_cld_feedback
 
 
-def calc_cloud_SW_res(ctrl_FSNT, pert_FSNT, q_sw, alb_sw, rf_sw=None):
+def calc_cloud_SW_res(
+    ctrl_FSNT: DataArray,
+    pert_FSNT: DataArray,
+    q_sw: DataArray,
+    alb_sw: DataArray,
+    rf_sw: DataArray | None = None,
+) -> DataArray:
     """
     Calculate the radiative perturbation from the shortwave cloud feedback
     using the residual method outlined in Soden & Held (2006).
@@ -819,8 +903,13 @@ def calc_cloud_SW_res(ctrl_FSNT, pert_FSNT, q_sw, alb_sw, rf_sw=None):
 
 
 def calc_strato_T(
-    ctrl_ta, pert_ta, pert_ps, pert_trop=None, kern="GFDL", sky="all-sky"
-):
+    ctrl_ta: DataArray,
+    pert_ta: DataArray,
+    pert_ps: DataArray,
+    pert_trop: DataArray | None = None,
+    kern: str = "GFDL",
+    sky: str = "all-sky",
+) -> DataArray:
     """
     Calculate the raditive pertubations (W/m^2) at the TOA from changes in
     statosphere air temperature using user-specified kernel. Horizontal
@@ -868,8 +957,7 @@ def calc_strato_T(
     t_key = "lw_t" if check_sky(sky) == "all-sky" else "lwclr_t"
 
     # check input coordinates
-    ctrl_ta = check_coords(ctrl_ta, ndim=4)
-    pert_ta = check_coords(pert_ta, ndim=4)
+    ctrl_ta, pert_ta = (check_coords(d, ndim=4) for d in (ctrl_ta, pert_ta))
     pert_ps = check_coords(pert_ps)
 
     # check input units
@@ -878,7 +966,7 @@ def calc_strato_T(
     pert_ps = check_pres_units(pert_ps, "pert PS")
 
     # check tropopause units if provided by user, else create dummy tropopause
-    if type(pert_trop) == type(None):
+    if pert_trop is None:
         pert_trop = make_tropo(pert_ps)
     else:
         pert_trop = check_coords(pert_trop)
@@ -917,15 +1005,15 @@ def calc_strato_T(
 
 
 def calc_strato_q(
-    ctrl_q,
-    ctrl_ta,
-    pert_q,
-    pert_ps,
-    pert_trop=None,
-    kern="GFDL",
-    sky="all-sky",
-    method=1,
-):
+    ctrl_q: DataArray,
+    ctrl_ta: DataArray,
+    pert_q: DataArray,
+    pert_ps: DataArray,
+    pert_trop: DataArray | None = None,
+    kern: str = "GFDL",
+    sky: str = "all-sky",
+    method: int | str = 1,
+) -> tuple[DataArray, DataArray]:
     """
     Calculate the raditive pertubations (W/m^2), LW & SW, at the TOA from
     changes in stratospheric specific humidity using user-specified kernel.
@@ -999,6 +1087,7 @@ def calc_strato_q(
             + ' from future versions of ClimKern. Please use "1", '
             + '"2", "3", or "4" instead.',
             FutureWarning,
+            stacklevel=2,
         )
         mapping = {"pendergrass": 3, "kramer": 2, "zelinka": 1, "linear": 4}
         method = mapping[method]
@@ -1008,9 +1097,9 @@ def calc_strato_q(
     qsw_key = "sw_q" if sky == "all-sky" else "swclr_q"
 
     # check input coordinates
-    ctrl_q = check_coords(ctrl_q, ndim=4)
-    ctrl_ta = check_coords(ctrl_ta, ndim=4)
-    pert_q = check_coords(pert_q, ndim=4)
+    ctrl_q, ctrl_ta, pert_q = (
+        check_coords(d, ndim=4) for d in (ctrl_q, ctrl_ta, pert_q)
+    )
     pert_ps = check_coords(pert_ps)
 
     # check input units
@@ -1020,7 +1109,7 @@ def calc_strato_q(
     pert_ps = check_pres_units(pert_ps, "pert PS")
 
     # check tropopause units if provided by user, else create dummy tropopause
-    if type(pert_trop) == type(None):
+    if pert_trop is None:
         pert_trop = make_tropo(pert_ps)
     else:
         pert_trop = check_coords(pert_trop)
@@ -1037,7 +1126,7 @@ def calc_strato_q(
     elif ctrl_q.units in ["g/kg"]:
         conv_factor = 1
     else:
-        warnings.warn("Cannot determine units of q. Assuming kg/kg.")
+        warnings.warn("Cannot determine units of q. Assuming kg/kg.", stacklevel=2)
         conv_factor = 1000
 
     # tile control climatology to match length of pert simulation time dim
@@ -1102,17 +1191,17 @@ def calc_strato_q(
 
 
 def calc_RH_feedback(
-    ctrl_q,
-    ctrl_ta,
-    ctrl_ps,
-    pert_q,
-    pert_ta,
-    pert_ps,
-    pert_trop=None,
-    kern="GFDL",
-    sky="all-sky",
-    method=1,
-):
+    ctrl_q: DataArray,
+    ctrl_ta: DataArray,
+    ctrl_ps: DataArray,
+    pert_q: DataArray,
+    pert_ta: DataArray,
+    pert_ps: DataArray,
+    pert_trop: DataArray | None = None,
+    kern: str = "GFDL",
+    sky: str = "all-sky",
+    method: int | str = 1,
+) -> DataArray:
     """
     Calculate the TOA radiative perturbations from changes in relative
     humidity following Held & Shell (2012). Horizontal resolution is
@@ -1186,6 +1275,7 @@ def calc_RH_feedback(
             + ' from future versions of ClimKern. Please use "1", '
             + '"2", "3", or "4" instead.',
             FutureWarning,
+            stacklevel=2,
         )
         mapping = {"pendergrass": 3, "kramer": 2, "zelinka": 1, "linear": 4}
         method = mapping[method]
@@ -1195,12 +1285,10 @@ def calc_RH_feedback(
     qsw_key = "sw_q" if sky == "all-sky" else "swclr_q"
 
     # check input coordinates
-    ctrl_q = check_coords(ctrl_q, ndim=4)
-    ctrl_ta = check_coords(ctrl_ta, ndim=4)
-    pert_q = check_coords(pert_q, ndim=4)
-    pert_ta = check_coords(pert_ta, ndim=4)
-    ctrl_ps = check_coords(ctrl_ps)
-    pert_ps = check_coords(pert_ps)
+    ctrl_q, ctrl_ta, pert_q, pert_ta = (
+        check_coords(d, ndim=4) for d in (ctrl_q, ctrl_ta, pert_q, pert_ta)
+    )
+    ctrl_ps, pert_ps = (check_coords(d) for d in (ctrl_ps, pert_ps))
 
     # check input units
     ctrl_ta = check_var_units(check_plev_units(ctrl_ta), "T")
@@ -1211,7 +1299,7 @@ def calc_RH_feedback(
     pert_ps = check_pres_units(pert_ps, "pert PS")
 
     # check tropopause units if provided by user, else create dummy tropopause
-    if type(pert_trop) == type(None):
+    if pert_trop is None:
         pert_trop = make_tropo(pert_ps)
     else:
         pert_trop = check_coords(pert_trop)
@@ -1231,7 +1319,7 @@ def calc_RH_feedback(
     elif ctrl_q.units in ["g/kg"]:
         conv_factor = 1
     else:
-        warnings.warn("Cannot determine units of q. Assuming kg/kg.")
+        warnings.warn("Cannot determine units of q. Assuming kg/kg.", stacklevel=2)
         conv_factor = 1000
 
     # tile control climatology to match length of pert simulation time dim
@@ -1296,7 +1384,7 @@ def calc_RH_feedback(
     return RH_feedback
 
 
-def tutorial_data(label):
+def tutorial_data(label: str) -> xr.Dataset:
     """
     Retrieve tutorial data which should be located in the package's
     "data" folder.
@@ -1305,7 +1393,7 @@ def tutorial_data(label):
     ----------
     label : string
         Specifies which data to access. Choices are "ctrl", "pert", "IRF", "adjRF",
-         or "ERF" for the 1xCO2, 2xCO2, instantaneous radiative forcing,
+        or "ERF" for the 1xCO2, 2xCO2, instantaneous radiative forcing,
         stratosphere-adjusted radiative forcing, and effective radiative forcing,
         respectively.
 
@@ -1316,12 +1404,12 @@ def tutorial_data(label):
     """
     if label not in ["ctrl", "pert", "IRF", "adjRF", "ERF"]:
         raise ValueError("Invalid data name. See docstring for options.")
-    path = "data/tutorial_data/" + label + ".nc"
-    data = xr.open_dataset(files("climkern").joinpath(path))
-    return data
+    return _open_dataset(f"tutorial_data/{label}.nc")
 
 
-def spat_avg(data, lat_bound_s=-90, lat_bound_n=90):
+def spat_avg(
+    data: DataArray, lat_bound_s: float = -90, lat_bound_n: float = 90
+) -> DataArray:
     """
     Compute the spatial average while weighting for cos(latitude), optionally
     specifying latitudinal boundaries.

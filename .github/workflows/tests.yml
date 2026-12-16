@@ -1,0 +1,97 @@
+name: Tests
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Pin climkern's data cache to a known workspace path so the prefetch and the
+  # tests agree on where the kernels live (default is a per-OS cache dir).
+  CLIMKERN_DATA_DIR: ${{ github.workspace }}/climkern-data-cache
+
+jobs:
+  # Fetch only the files the tests use (~0.9 GB: ctrl/pert tutorial data and the
+  # GFDL TOA kernel) from Jetstream2 via ClimKern's on-demand cache, once, and
+  # store them in the Actions cache for the test matrix. The cache key follows
+  # registry.txt, so it refreshes on its own whenever the data hashes change.
+  prepare-data:
+    name: Fetch kernel & tutorial data
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -l {0}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Cache data
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CLIMKERN_DATA_DIR }}
+          key: climkern-data-${{ hashFiles('climkern/registry.txt') }}
+
+      - name: Set up conda environment
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-file: ci/environment.yml
+          cache-environment: true
+
+      - name: Fetch test data
+        if: steps.cache.outputs.cache-hit != 'true'
+        # not shipped in the package; pooch downloads each file into
+        # CLIMKERN_DATA_DIR and checks it against registry.txt
+        run: |
+          python -m pip install --no-deps -e .
+          python -c "import climkern as ck; from climkern.util import get_kern; ck.tutorial_data('ctrl'); ck.tutorial_data('pert'); get_kern('GFDL')"
+
+  test:
+    name: pytest (py${{ matrix.python-version }})
+    needs: prepare-data
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        # login shell is required so the micromamba env is activated
+        shell: bash -l {0}
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+        with:
+          # full history + tags so setuptools-scm can derive the version
+          fetch-depth: 0
+
+      - name: Restore data cache
+        id: data
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CLIMKERN_DATA_DIR }}
+          key: climkern-data-${{ hashFiles('climkern/registry.txt') }}
+
+      - name: Set up conda environment
+        uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-file: ci/environment.yml
+          cache-environment: true
+          create-args: >-
+            python=${{ matrix.python-version }}
+            pytest
+
+      - name: Install climkern
+        run: python -m pip install --no-deps -e .
+
+      # No download step needed: if the cache missed, ClimKern's default "cache"
+      # data source fetches whatever the tests open, file by file.
+      - name: Run tests
+        run: pytest -v climkern/tests

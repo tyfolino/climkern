@@ -1,6 +1,6 @@
 {
   "title": "ClimKern",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "creators": [
     {
       "name": "Janoski, Tyler P.",
@@ -20,9 +20,19 @@
       "name": "Linke, Olivia",
       "affiliation": "Department of Meteorology (MISU), Stockholm University, Stockholm, Sweden",
       "orcid": "0000-0002-5286-2185"
+    },
+    {
+      "name": "Kawaguchi, Koh",
+      "affiliation": "Imperial College London, London, UK",
+      "orcid": "0000-0002-9438-3895"
+    },
+    {
+      "name": "Bese, Asli",
+      "affiliation": "Ouranos, Montréal, QC, Canada",
+      "orcid": "0009-0004-3125-4983"
     }
   ],
-  "publication_date": "2026-06-03",
+  "publication_date": "2026-12-16",
   "license": "MIT",
   "upload_type": "software"
 }
