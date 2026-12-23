@@ -83,7 +83,7 @@ with ck.set_options(data_source="stream"):
 > **IMPORTANT:** SSL Certificate Errors
 > It is possible to get an SSL certificate error when trying to run the download script. You may try updating your certificate authorities with `pip install --upgrade certifi`.
 >
-> If that does not work, you can manually download the `data.zip` file from Zenodo and unzip it in your ClimKern package directory.
+> If that does not work, you can manually download the `data.zip` file from Zenodo and move the `kernels` and `tutorial_data` folders inside it to your ClimKern cache directory (see "Where the cache lives" above).
 
 
 <i>Optional</i>:
@@ -198,7 +198,7 @@ If you are having issues downloading dependencies with `pip`, you can also try a
 
 `conda install xesmf -c conda-forge`
 
-If you are having trouble downloading the  kernels and tutorial data using the package's download function, you can also download the data directly from the [Zenodo repository](https://zenodo.org/doi/10.5281/zenodo.10223376) and put it in the climkern/data directory located wherever your conda/mamba environments are stored.
+If you are having trouble downloading the  kernels and tutorial data using the package's download function, you can also download the data directly from the [Zenodo repository](https://zenodo.org/doi/10.5281/zenodo.10223376) and move the `kernels` and `tutorial_data` folders inside `data.zip` to your ClimKern cache directory (`~/.cache/climkern` on Linux).
 
 ## Other features & coming soon
 ClimKern has several other useful features:

@@ -250,13 +250,6 @@ def _open_dataset(relpath: str, **kwargs: object) -> xr.Dataset:
             fsspec.filesystem("https").open(url), engine="h5netcdf", **kwargs
         )
 
-    # Both "cache" and "local" read from disk. Honor an existing pre-download in
-    # the old package data/ dir first, so users who downloaded before the cache
-    # moved to pooch.os_cache() don't suddenly their kernels.
-    legacy = files("climkern").joinpath("data/" + relpath)
-    if legacy.is_file():
-        return xr.open_dataset(legacy, **kwargs)
-
     if source == "local":
         path = _cache_root() / relpath
         if not path.is_file():

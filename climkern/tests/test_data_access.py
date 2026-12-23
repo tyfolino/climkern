@@ -67,7 +67,7 @@ def test_registry_well_formed() -> None:
     assert not any(r.startswith("kernels/ECHAM5/") for r in registry)
 
 
-# --- offline: local mode + legacy fallback (no network) -------------------------
+# --- offline: local mode (no network) -------------------------------------------
 
 
 def test_local_missing_raises(tmp_path: Path) -> None:
@@ -88,20 +88,6 @@ def test_local_reads_cached(tmp_path: Path) -> None:
         ds = ck.tutorial_data("ctrl")
     assert isinstance(ds, xr.Dataset)
     assert "sentinel" in ds  # confirms it read *our* local file
-
-
-def test_legacy_fallback_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # An existing pre-download in the old package data/ dir is honored even in
-    # cache mode, so upgrading users don't "lose" kernels when the cache moved.
-    pkg = tmp_path / "pkg"
-    _make_nc(pkg / "data" / "tutorial_data" / "ctrl.nc")
-    monkeypatch.setattr("climkern.util.files", lambda _pkg: pkg)
-    with ck.set_options(
-        data_source="cache", cache_dir=str(tmp_path / "empty"), version_check=False
-    ):
-        ds = ck.tutorial_data("ctrl")  # found in legacy dir, no network
-    assert isinstance(ds, xr.Dataset)
-    assert "sentinel" in ds
 
 
 # --- network-gated: real Jetstream2 access (uses the ~10 MB IRF.nc) -------------
