@@ -307,6 +307,21 @@ def get_albedo(SWup: xr.DataArray, SWdown: xr.DataArray) -> xr.DataArray:
     return (SWup / SWdown.where(SWdown > 0)).fillna(0)
 
 
+def check_coverage(kern: xr.Dataset, da: xr.DataArray, name: str) -> None:
+    """Warn if the input data extend poleward of the kernel's coverage."""
+    kern_lat = kern["lat" if "lat" in kern.dims else "latitude"]
+    da_lat = da["lat" if "lat" in da.dims else "latitude"]
+    kmin, kmax = float(kern_lat.min()), float(kern_lat.max())
+    # allow one grid spacing because global kernels can stop just short of the poles
+    tol = float(np.abs(np.diff(kern_lat)).max())
+    if da_lat.min() < kmin - tol or da_lat.max() > kmax + tol:
+        warnings.warn(
+            f"The {name} kernel only covers latitudes {kmin:g} to {kmax:g}. Points "
+            "outside this range use the nearest kernel values.",
+            stacklevel=3,
+        )
+
+
 def check_plev(kern: xr.Dataset) -> xr.Dataset:
     """Make sure the vertical pressure units of the kernel are in Pa."""
     if kern.plev.units != "Pa":

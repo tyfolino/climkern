@@ -12,6 +12,7 @@ from .util import (
     _open_dataset,
     calc_q_norm,
     check_coords,
+    check_coverage,
     check_plev,
     check_plev_units,
     check_pres_units,
@@ -108,6 +109,7 @@ def calc_alb_feedback(
 
     # read in and regrid surface albedo kernel
     kernel = get_kern(kern, loc)
+    check_coverage(kernel, diff_alb, kern)
     regridder = xe.Regridder(
         kernel[alb_key],
         diff_alb,
@@ -246,6 +248,7 @@ def calc_T_feedbacks(
 
     # read in and regrid temperature kernel
     kernel = check_plev(get_kern(kern))
+    check_coverage(kernel, diff_ts, kern)
     regridder = xe.Regridder(
         kernel[t_key],
         diff_ts,
@@ -445,6 +448,7 @@ def calc_q_feedbacks(
 
     # read in and regrid water vapor kernel
     kernel = check_plev(get_kern(kern, loc))
+    check_coverage(kernel, diff_q, kern)
     regridder = xe.Regridder(
         kernel[qlw_key],
         diff_q,
@@ -980,6 +984,7 @@ def calc_strato_T(
 
     # read in and regrid temperature kernel
     kernel = check_plev(get_kern(kern))
+    check_coverage(kernel, diff_ta, kern)
     regridder = xe.Regridder(
         kernel[t_key],
         diff_ta,
@@ -1143,6 +1148,7 @@ def calc_strato_q(
 
     # read in and regrid water vapor kernel
     kernel = check_plev(get_kern(kern))
+    check_coverage(kernel, diff_q, kern)
     regridder = xe.Regridder(
         kernel[qlw_key],
         diff_q,
@@ -1339,6 +1345,7 @@ def calc_RH_feedback(
 
     # read in and regrid water vapor kernel
     kernel = check_plev(get_kern(kern))
+    check_coverage(kernel, diff_q, kern)
     regridder = xe.Regridder(
         kernel[qlw_key],
         diff_q,

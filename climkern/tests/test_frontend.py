@@ -1,5 +1,6 @@
 import warnings
 
+import numpy as np
 import pytest
 import xarray as xr
 
@@ -11,6 +12,7 @@ from climkern.frontend import (
     calc_T_feedbacks,
     spat_avg,
 )
+from climkern.util import check_coverage
 
 
 def test_calc_T_feedbacks(
@@ -71,3 +73,16 @@ def test_calc_cloud_LW_res_warns_when_fluxes_flipped() -> None:
     rf_lw = xr.DataArray([-3.7, -3.7, -3.7], dims="time")
     with pytest.warns(UserWarning, match="rf_lw"):
         calc_cloud_LW_res(flnt, flnt, zero, zero, rf_lw)
+
+
+def test_check_coverage() -> None:
+    # warn when data extend past the kernel, but not over a small gap at the poles
+    data = xr.DataArray(dims=("lat",), coords={"lat": np.arange(-90.0, 91.0)})
+    partial = xr.Dataset(coords={"lat": np.arange(-79.0, 80.0, 2.0)})
+    nearly_global = xr.Dataset(coords={"lat": np.arange(-89.0, 90.0, 2.0)})
+    with pytest.warns(UserWarning, match="-79 to 79"):
+        check_coverage(partial, data, "partial")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        check_coverage(nearly_global, data, "nearly_global")
+        check_coverage(partial, data.sel(lat=slice(-60, 60)), "partial")
