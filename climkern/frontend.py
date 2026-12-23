@@ -254,13 +254,13 @@ def calc_T_feedbacks(
         periodic=True,
         extrap_method="nearest_s2d",
     )
-    ta_kernel = tile_data(regridder(kernel[t_key]), diff_ta)
+    ta_kernel = tile_data(regridder(kernel[t_key], skipna=True), diff_ta)
     ts_kernel = tile_data(regridder(kernel[ts_key], skipna=True), diff_ta)
 
     # repeat process for water vapor kernels if using RH
     if fixRH is True:
-        qlw_kernel = tile_data(regridder(kernel[qlw_key]), diff_ta)
-        qsw_kernel = tile_data(regridder(kernel[qsw_key]), diff_ta)
+        qlw_kernel = tile_data(regridder(kernel[qlw_key], skipna=True), diff_ta)
+        qsw_kernel = tile_data(regridder(kernel[qsw_key], skipna=True), diff_ta)
         # overwrite ta_kernel to include q kernel
         ta_kernel = ta_kernel + qlw_kernel + qsw_kernel
 
@@ -988,7 +988,7 @@ def calc_strato_T(
         periodic=True,
         extrap_method="nearest_s2d",
     )
-    ta_kernel = tile_data(regridder(kernel[t_key]), diff_ta)
+    ta_kernel = tile_data(regridder(kernel[t_key], skipna=True), diff_ta)
 
     # regrid diff_ta to kernel pressure levels
     diff_ta = diff_ta.interp_like(ta_kernel, kwargs={"fill_value": "extrapolate"})

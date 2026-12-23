@@ -22,7 +22,7 @@ def test_calc_T_feedbacks(
     LR_val = (spat_avg(LR) / dTS_glob_avg).mean()
     Planck_val = (spat_avg(Planck) / dTS_glob_avg).mean()
     xr.testing.assert_allclose(LR_val, xr.DataArray(-0.41), atol=0.01)
-    xr.testing.assert_allclose(Planck_val, xr.DataArray(-3.12), atol=0.01)
+    xr.testing.assert_allclose(Planck_val, xr.DataArray(-3.14), atol=0.01)
 
 
 def test_albedo_feedbacks(
